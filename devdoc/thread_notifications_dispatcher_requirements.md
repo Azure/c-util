@@ -51,13 +51,15 @@ MOCKABLE_FUNCTION(, int, thread_notifications_dispatcher_init);
 
 **SRS_THREAD_NOTIFICATIONS_DISPATCHER_01_007: [** If any error occurrs, `thread_notifications_dispatcher_init` shall fail and return a non-zero value. **]**
 
-### thread_notifications_dispatcher_init
+### thread_notifications_dispatcher_deinit
 
 ```c
 MOCKABLE_FUNCTION(, void, thread_notifications_dispatcher_deinit);
 ```
 
 `thread_notifications_dispatcher_deinit` de-initializes the module.
+
+`thread_notifications_lackey_dll_deinit_callback` returns only after every `thread_notifications_lackey_dll_cb` call in progress has returned, so no thread notification uses the `TCALL_DISPATCHER(THREAD_NOTIFICATION_CALL)` after `thread_notifications_dispatcher_deinit` releases it. Because of that wait, `thread_notifications_dispatcher_deinit` must not be called from a thread notification call target, and must not be called while holding a lock that a call target acquires.
 
 **SRS_THREAD_NOTIFICATIONS_DISPATCHER_01_008: [** If the module is not initialized, `thread_notifications_dispatcher_deinit` shall return. **]**
 

@@ -10,6 +10,7 @@
 #include "testrunnerswitcher.h"
 
 #include "c_pal/interlocked.h"
+#include "c_pal/interlocked_hl.h"
 #include "c_pal/threadapi.h"
 
 #include "thread_notifications_lackey_dll/thread_notifications_lackey_dll.h"
@@ -20,7 +21,16 @@ void test_thread_notifications_callback_1(THREAD_NOTIFICATIONS_LACKEY_DLL_REASON
 }
 
 TEST_DEFINE_ENUM_TYPE(THREADAPI_RESULT, THREADAPI_RESULT_VALUES);
+TEST_DEFINE_ENUM_TYPE(INTERLOCKED_HL_RESULT, INTERLOCKED_HL_RESULT_VALUES);
 MU_DEFINE_ENUM_STRINGS(THREAD_NOTIFICATIONS_LACKEY_DLL_REASON, THREAD_NOTIFICATIONS_LACKEY_DLL_REASON_VALUES);
+
+#define BLOCKED_CALLBACK_STATE_VALUES \
+    BLOCKED_CALLBACK_STATE_NOT_ENTERED, \
+    BLOCKED_CALLBACK_STATE_ENTERED, \
+    BLOCKED_CALLBACK_STATE_RETURNED
+
+MU_DEFINE_ENUM(BLOCKED_CALLBACK_STATE, BLOCKED_CALLBACK_STATE_VALUES)
+TEST_DEFINE_ENUM_TYPE(BLOCKED_CALLBACK_STATE, BLOCKED_CALLBACK_STATE_VALUES);
 
 BEGIN_TEST_SUITE(TEST_SUITE_NAME_FROM_CMAKE)
 
@@ -154,6 +164,162 @@ TEST_FUNCTION(MU_C3(thread_notifications_lackey_dll_attach_and_detach_of_, N_THR
 
     // cleanup
     thread_notifications_lackey_dll_deinit_callback();
+}
+
+/* thread_notifications_lackey_dll_deinit_callback */
+
+#define BLOCKED_CALLBACK_DURATION_MS 1000
+
+static volatile_atomic int32_t blocked_callback_thread_id;
+static volatile_atomic int32_t blocked_callback_state;
+
+static int test_thread_func_record_thread_id(void* arg)
+{
+    (void)arg;
+    (void)interlocked_exchange(&blocked_callback_thread_id, (int32_t)ThreadAPI_GetCurrentThreadId());
+    return 0;
+}
+
+// stays in the detach notification of the thread that ran test_thread_func_record_thread_id for BLOCKED_CALLBACK_DURATION_MS
+static void test_thread_notifications_callback_block_detach(THREAD_NOTIFICATIONS_LACKEY_DLL_REASON reason)
+{
+    if ((reason == THREAD_NOTIFICATIONS_LACKEY_DLL_REASON_THREAD_DETACH) &&
+        ((uint32_t)interlocked_add(&blocked_callback_thread_id, 0) == ThreadAPI_GetCurrentThreadId()))
+    {
+        (void)InterlockedHL_SetAndWake(&blocked_callback_state, BLOCKED_CALLBACK_STATE_ENTERED);
+        ThreadAPI_Sleep(BLOCKED_CALLBACK_DURATION_MS);
+        (void)interlocked_exchange(&blocked_callback_state, BLOCKED_CALLBACK_STATE_RETURNED);
+    }
+}
+
+TEST_FUNCTION(thread_notifications_lackey_dll_deinit_callback_waits_for_the_callback_call_in_progress)
+{
+    // arrange
+    (void)interlocked_exchange(&blocked_callback_thread_id, 0);
+    (void)interlocked_exchange(&blocked_callback_state, BLOCKED_CALLBACK_STATE_NOT_ENTERED);
+    ASSERT_ARE_EQUAL(int, 0, thread_notifications_lackey_dll_init_callback(test_thread_notifications_callback_block_detach));
+
+    THREAD_HANDLE thread;
+    ASSERT_ARE_EQUAL(THREADAPI_RESULT, THREADAPI_OK, ThreadAPI_Create(&thread, test_thread_func_record_thread_id, NULL));
+
+    // wait until the exiting thread is in the callback
+    ASSERT_ARE_EQUAL(INTERLOCKED_HL_RESULT, INTERLOCKED_HL_OK, InterlockedHL_WaitForNotValue(&blocked_callback_state, BLOCKED_CALLBACK_STATE_NOT_ENTERED, UINT32_MAX));
+
+    // act
+    thread_notifications_lackey_dll_deinit_callback();
+
+    // assert
+    ASSERT_ARE_EQUAL(BLOCKED_CALLBACK_STATE, BLOCKED_CALLBACK_STATE_RETURNED, (BLOCKED_CALLBACK_STATE)interlocked_add(&blocked_callback_state, 0));
+
+    // cleanup
+    int dont_care;
+    ASSERT_ARE_EQUAL(THREADAPI_RESULT, THREADAPI_OK, ThreadAPI_Join(thread, &dont_care));
+}
+
+#define STRESS_CHURN_THREAD_COUNT 4
+#define STRESS_INIT_DEINIT_CYCLES 10000
+#define STRESS_CALLBACK_SPIN_COUNT 10000
+
+static volatile_atomic int32_t stress_stop_churn;
+static volatile_atomic int32_t stress_thread_create_failures;
+static volatile_atomic int32_t stress_callbacks_started;
+static volatile_atomic int32_t stress_callbacks_running;
+static volatile_atomic int32_t stress_spin_count;
+
+static int test_thread_func_do_nothing(void* arg)
+{
+    (void)arg;
+    return 0;
+}
+
+// starts and joins short lived threads until stress_stop_churn is set
+static int test_thread_func_churn_threads(void* arg)
+{
+    (void)arg;
+    while (interlocked_add(&stress_stop_churn, 0) == 0)
+    {
+        THREAD_HANDLE thread;
+        if (ThreadAPI_Create(&thread, test_thread_func_do_nothing, NULL) != THREADAPI_OK)
+        {
+            (void)interlocked_increment(&stress_thread_create_failures);
+        }
+        else
+        {
+            int dont_care;
+            (void)ThreadAPI_Join(thread, &dont_care);
+        }
+    }
+    return 0;
+}
+
+static void test_thread_notifications_callback_stress(THREAD_NOTIFICATIONS_LACKEY_DLL_REASON reason)
+{
+    (void)reason;
+    (void)interlocked_increment(&stress_callbacks_running);
+    (void)interlocked_increment(&stress_callbacks_started);
+
+    // stay in the callback for a while so that thread_notifications_lackey_dll_deinit_callback overlaps the call
+    for (uint32_t i = 0; i < STRESS_CALLBACK_SPIN_COUNT; i++)
+    {
+        (void)interlocked_increment(&stress_spin_count);
+    }
+
+    (void)interlocked_decrement(&stress_callbacks_running);
+}
+
+TEST_FUNCTION(thread_notifications_lackey_dll_init_deinit_cycles_while_threads_start_and_exit_leave_no_callback_call_running)
+{
+    // arrange
+    (void)interlocked_exchange(&stress_stop_churn, 0);
+    (void)interlocked_exchange(&stress_thread_create_failures, 0);
+    (void)interlocked_exchange(&stress_callbacks_started, 0);
+    (void)interlocked_exchange(&stress_callbacks_running, 0);
+
+    THREAD_HANDLE churn_threads[STRESS_CHURN_THREAD_COUNT];
+    for (uint32_t i = 0; i < STRESS_CHURN_THREAD_COUNT; i++)
+    {
+        ASSERT_ARE_EQUAL(THREADAPI_RESULT, THREADAPI_OK, ThreadAPI_Create(&churn_threads[i], test_thread_func_churn_threads, NULL));
+    }
+
+    uint32_t init_failures = 0;
+    uint32_t deinits_that_returned_with_a_callback_call_running = 0;
+
+    // act
+    for (uint32_t cycle = 0; cycle < STRESS_INIT_DEINIT_CYCLES; cycle++)
+    {
+        int32_t callbacks_started_before_init = interlocked_add(&stress_callbacks_started, 0);
+        if (thread_notifications_lackey_dll_init_callback(test_thread_notifications_callback_stress) != 0)
+        {
+            init_failures++;
+        }
+        else
+        {
+            // deinit as soon as a callback call starts, so that deinit races with the call
+            while (interlocked_add(&stress_callbacks_started, 0) == callbacks_started_before_init)
+            {
+                // spin
+            }
+
+            thread_notifications_lackey_dll_deinit_callback();
+
+            if (interlocked_add(&stress_callbacks_running, 0) != 0)
+            {
+                deinits_that_returned_with_a_callback_call_running++;
+            }
+        }
+    }
+
+    (void)interlocked_exchange(&stress_stop_churn, 1);
+    for (uint32_t i = 0; i < STRESS_CHURN_THREAD_COUNT; i++)
+    {
+        int dont_care;
+        ASSERT_ARE_EQUAL(THREADAPI_RESULT, THREADAPI_OK, ThreadAPI_Join(churn_threads[i], &dont_care));
+    }
+
+    // assert
+    ASSERT_ARE_EQUAL(uint32_t, 0, init_failures);
+    ASSERT_ARE_EQUAL(int32_t, 0, interlocked_add(&stress_thread_create_failures, 0));
+    ASSERT_ARE_EQUAL(uint32_t, 0, deinits_that_returned_with_a_callback_call_running);
 }
 
 END_TEST_SUITE(TEST_SUITE_NAME_FROM_CMAKE)
