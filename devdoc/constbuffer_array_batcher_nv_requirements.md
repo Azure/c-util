@@ -7,9 +7,9 @@
 
 `constbuffer_array_batcher_nv` understands the layout of the batches as:
 
-| Header                                                                                                                    | Payload 0                               |     |                          |
-|----------------------|-------------------------------|-------------------------------|-----|------------------------------|--------------------|--------------------|-----|--------------------|-----|
-| 4 byte payload count | 4 byte payload 0 buffer count | 4 byte payload 1 buffer count | ... |4 byte payload n buffer count | payload 0 buffer 0 | payload 0 buffer 1 | ... | payload 1 buffer 0 | ... |
+| Header               | Payload 0                     |                               |     |                               |                    |                    |     |                    |     |
+|----------------------|-------------------------------|-------------------------------|-----|-------------------------------|--------------------|--------------------|-----|--------------------|-----|
+| 4 byte payload count | 4 byte payload 0 buffer count | 4 byte payload 1 buffer count | ... | 4 byte payload n buffer count | payload 0 buffer 0 | payload 0 buffer 1 | ... | payload 1 buffer 0 | ... |
 
 ## Exposed API
 
