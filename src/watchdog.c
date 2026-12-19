@@ -21,9 +21,6 @@
 #include "c_pal/sync.h"
 #include "c_pal/threadapi.h"
 #include "c_pal/threadpool.h"
-#ifdef _WIN32
-#include "c_pal/timer.h"
-#endif
 #include "c_pal/log_critical_and_terminate.h"
 #include "c_util/rc_string.h"
 #include "c_pal/thandle.h"
@@ -236,17 +233,23 @@ typedef struct WATCHDOG_CRITICAL_TAG
     volatile_atomic int64_t deadline_us;
     volatile_atomic int32_t changed;
     volatile_atomic int32_t ready;
+#ifdef _WIN32
+    LARGE_INTEGER ticks_per_second;
+#endif
     THREAD_HANDLE worker;
     THANDLE(RC_STRING) message;
     WATCHDOG_EXPIRED_CALLBACK callback;
     void* context;
 } WATCHDOG_CRITICAL;
 
-static int64_t internal_watchdog_critical_now_us(void)
+static int64_t internal_watchdog_critical_now_us(WATCHDOG_CRITICAL_HANDLE watchdog)
 {
 #ifdef _WIN32
-    return (int64_t)timer_global_get_elapsed_us();
+    LARGE_INTEGER now;
+    (void)QueryPerformanceCounter(&now);
+    return (int64_t)((double)now.QuadPart * 1000000.0 / (double)watchdog->ticks_per_second.QuadPart);
 #else
+    (void)watchdog;
     struct timespec now;
     return clock_gettime(CLOCK_MONOTONIC, &now) == 0
         ? (int64_t)now.tv_sec * 1000000 + now.tv_nsec / 1000
@@ -299,7 +302,7 @@ static int internal_watchdog_critical_worker(void* context)
         }
         else
         {
-            int64_t now_us = internal_watchdog_critical_now_us();
+            int64_t now_us = internal_watchdog_critical_now_us(watchdog);
             if (now_us < 0 || now_us >= deadline_us)
             {
                 /*Codes_SRS_WATCHDOG_88_006: [ The worker shall claim an expired deadline at most once and invoke the callback with the stored context and message. ]*/
@@ -346,6 +349,9 @@ WATCHDOG_CRITICAL_HANDLE watchdog_critical_create(THANDLE(RC_STRING) message, WA
             (void)interlocked_exchange_64(&result->deadline_us, WATCHDOG_CRITICAL_DORMANT);
             (void)interlocked_exchange(&result->changed, 0);
             (void)interlocked_exchange(&result->ready, 0);
+#ifdef _WIN32
+            (void)QueryPerformanceFrequency(&result->ticks_per_second);
+#endif
 
             /*Codes_SRS_WATCHDOG_88_007: [ The critical watchdog worker shall be dedicated to the watchdog and independent of ordinary watchdog callbacks. ]*/
             if (ThreadAPI_Create(&result->worker, internal_watchdog_critical_worker, result) != THREADAPI_OK)
@@ -391,7 +397,7 @@ int watchdog_critical_arm(WATCHDOG_CRITICAL_HANDLE watchdog, uint32_t timeout_ms
     int result = MU_FAILURE;
     if (watchdog != NULL)
     {
-        int64_t now_us = internal_watchdog_critical_now_us();
+        int64_t now_us = internal_watchdog_critical_now_us(watchdog);
         if (now_us >= 0)
         {
             /*Codes_SRS_WATCHDOG_88_004: [ watchdog_critical_arm shall replace any pending deadline with a new one based on timeout_ms. ]*/
