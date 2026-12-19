@@ -23,6 +23,8 @@
 #include "c_pal/gballoc_hl_redirect.h"
 #include "c_pal/interlocked.h"
 #include "c_pal/interlocked_hl.h"
+#include "c_pal/sync.h"
+#include "c_pal/threadapi.h"
 #include "c_pal/threadpool.h"
 #include "c_pal/ps_util.h"
 #include "c_util/rc_string.h"

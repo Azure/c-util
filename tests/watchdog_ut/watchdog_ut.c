@@ -84,7 +84,12 @@ TEST_SUITE_INITIALIZE(suite_init)
     REGISTER_GLOBAL_MOCK_RETURNS(threadpool_timer_start, test_timer_instance, NULL);
     REGISTER_GLOBAL_MOCK_RETURNS(threadpool_timer_restart, 0, MU_FAILURE);
     REGISTER_GLOBAL_MOCK_HOOK(THANDLE_ASSIGN(THREADPOOL_TIMER), my_THANDLE_THREADPOOL_TIMER_ASSIGN);
+    REGISTER_GLOBAL_MOCK_RETURNS(ThreadAPI_Create, THREADAPI_OK, THREADAPI_ERROR);
+    REGISTER_GLOBAL_MOCK_RETURNS(ThreadAPI_Join, THREADAPI_OK, THREADAPI_ERROR);
+    REGISTER_GLOBAL_MOCK_RETURNS(InterlockedHL_WaitForValue, INTERLOCKED_HL_OK, INTERLOCKED_HL_ERROR);
 
+    REGISTER_UMOCK_ALIAS_TYPE(THREAD_HANDLE, void*);
+    REGISTER_UMOCK_ALIAS_TYPE(THREAD_START_FUNC, void*);
     REGISTER_UMOCK_ALIAS_TYPE(THANDLE(THREADPOOL), void*);
     REGISTER_UMOCK_ALIAS_TYPE(THANDLE(THREADPOOL_TIMER), void*);
     REGISTER_UMOCK_ALIAS_TYPE(THREADPOOL_WORK_FUNCTION, void*);
@@ -420,6 +425,104 @@ TEST_FUNCTION(watchdog_stop_prevents_callback_from_calling_if_timer_fires_on_sto
 
     // assert
     ASSERT_ARE_EQUAL(char_ptr, umock_c_get_expected_calls(), umock_c_get_actual_calls());
+}
+
+/* watchdog_critical_create */
+
+/*Tests_SRS_WATCHDOG_88_001: [ If callback is NULL, watchdog_critical_create shall fail and return NULL. ]*/
+TEST_FUNCTION(watchdog_critical_create_with_NULL_callback_fails)
+{
+    // arrange
+
+    // act
+    WATCHDOG_CRITICAL_HANDLE watchdog = watchdog_critical_create(NULL, NULL, NULL);
+
+    // assert
+    ASSERT_IS_NULL(watchdog);
+    ASSERT_ARE_EQUAL(char_ptr, umock_c_get_expected_calls(), umock_c_get_actual_calls());
+}
+
+/*Tests_SRS_WATCHDOG_88_003: [ On failure, watchdog_critical_create shall release any resources it acquired and return NULL. ]*/
+TEST_FUNCTION(watchdog_critical_create_releases_resources_if_thread_creation_fails)
+{
+    // arrange
+    THANDLE(real_RC_STRING) message = real_rc_string_create("critical watchdog");
+    ASSERT_IS_NOT_NULL(message);
+    STRICT_EXPECTED_CALL(malloc(IGNORED_ARG));
+    STRICT_EXPECTED_CALL(THANDLE_INITIALIZE(RC_STRING)(IGNORED_ARG, message));
+    STRICT_EXPECTED_CALL(interlocked_exchange_64(IGNORED_ARG, IGNORED_ARG));
+    STRICT_EXPECTED_CALL(interlocked_exchange(IGNORED_ARG, 0));
+    STRICT_EXPECTED_CALL(interlocked_exchange(IGNORED_ARG, 0));
+    STRICT_EXPECTED_CALL(ThreadAPI_Create(IGNORED_ARG, IGNORED_ARG, IGNORED_ARG)).SetReturn(THREADAPI_ERROR);
+    STRICT_EXPECTED_CALL(THANDLE_ASSIGN(RC_STRING)(IGNORED_ARG, NULL));
+    STRICT_EXPECTED_CALL(free(IGNORED_ARG));
+
+    // act
+    WATCHDOG_CRITICAL_HANDLE watchdog = watchdog_critical_create(message, test_callback, test_callback_context);
+
+    // assert
+    ASSERT_IS_NULL(watchdog);
+    ASSERT_ARE_EQUAL(char_ptr, umock_c_get_expected_calls(), umock_c_get_actual_calls());
+
+    // cleanup
+    THANDLE_ASSIGN(real_RC_STRING)(&message, NULL);
+}
+
+/* watchdog_critical_arm and watchdog_critical_disarm */
+
+/*Tests_SRS_WATCHDOG_88_010: [ If watchdog is NULL, watchdog_critical_arm and watchdog_critical_disarm shall return a nonzero value without logging. ]*/
+TEST_FUNCTION(watchdog_critical_arm_and_disarm_with_NULL_fail)
+{
+    // arrange
+
+    // act
+    int arm_result = watchdog_critical_arm(NULL, 100);
+    int disarm_result = watchdog_critical_disarm(NULL);
+
+    // assert
+    ASSERT_ARE_NOT_EQUAL(int, 0, arm_result);
+    ASSERT_ARE_NOT_EQUAL(int, 0, disarm_result);
+    ASSERT_ARE_EQUAL(char_ptr, umock_c_get_expected_calls(), umock_c_get_actual_calls());
+}
+
+/*Tests_SRS_WATCHDOG_88_008: [ Arming, rearming, disarming, and handing off expiry to the callback shall not allocate, free, create a timer, or log. ]*/
+TEST_FUNCTION(watchdog_critical_arm_rearm_and_disarm_only_update_the_existing_worker)
+{
+    // arrange
+    THREAD_HANDLE worker = (THREAD_HANDLE)0x100D;
+    STRICT_EXPECTED_CALL(malloc(IGNORED_ARG));
+    STRICT_EXPECTED_CALL(THANDLE_INITIALIZE(RC_STRING)(IGNORED_ARG, NULL));
+    STRICT_EXPECTED_CALL(interlocked_exchange_64(IGNORED_ARG, IGNORED_ARG));
+    STRICT_EXPECTED_CALL(interlocked_exchange(IGNORED_ARG, 0));
+    STRICT_EXPECTED_CALL(interlocked_exchange(IGNORED_ARG, 0));
+    STRICT_EXPECTED_CALL(ThreadAPI_Create(IGNORED_ARG, IGNORED_ARG, IGNORED_ARG))
+        .CopyOutArgumentBuffer_threadHandle(&worker, sizeof(worker));
+    STRICT_EXPECTED_CALL(InterlockedHL_WaitForValue(IGNORED_ARG, 1, UINT32_MAX));
+    WATCHDOG_CRITICAL_HANDLE watchdog = watchdog_critical_create(NULL, test_callback, test_callback_context);
+    ASSERT_IS_NOT_NULL(watchdog);
+    umock_c_reset_all_calls();
+
+    for (size_t i = 0; i < 3; i++)
+    {
+        STRICT_EXPECTED_CALL(interlocked_add_64(IGNORED_ARG, 0));
+        STRICT_EXPECTED_CALL(interlocked_compare_exchange_64(IGNORED_ARG, IGNORED_ARG, IGNORED_ARG));
+        STRICT_EXPECTED_CALL(interlocked_exchange(IGNORED_ARG, 1));
+        STRICT_EXPECTED_CALL(wake_by_address_single(IGNORED_ARG));
+    }
+
+    // act
+    int arm_result = watchdog_critical_arm(watchdog, 100);
+    int rearm_result = watchdog_critical_arm(watchdog, 200);
+    int disarm_result = watchdog_critical_disarm(watchdog);
+
+    // assert
+    ASSERT_ARE_EQUAL(int, 0, arm_result);
+    ASSERT_ARE_EQUAL(int, 0, rearm_result);
+    ASSERT_ARE_EQUAL(int, 0, disarm_result);
+    ASSERT_ARE_EQUAL(char_ptr, umock_c_get_expected_calls(), umock_c_get_actual_calls());
+
+    // cleanup
+    watchdog_critical_destroy(watchdog);
 }
 
 END_TEST_SUITE(TEST_SUITE_NAME_FROM_CMAKE)
