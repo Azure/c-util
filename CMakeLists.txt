@@ -177,6 +177,7 @@ set(c_util_c_files
     ./src/tp_worker_thread.c
     ./src/uuid_string.c
     ./src/watchdog.c
+    ./src/watchdog_critical.c
     ./src/watchdog_threadpool.c
     ./src/worker_thread.c
     ./src/sync_wrapper.c
@@ -236,6 +237,7 @@ set(c_util_h_files
     ./inc/c_util/thandle_tuple_array.h
     ./inc/c_util/uuid_string.h
     ./inc/c_util/watchdog.h
+    ./inc/c_util/watchdog_critical.h
     ./inc/c_util/watchdog_threadpool.h
     ./inc/c_util/worker_thread.h
 )
