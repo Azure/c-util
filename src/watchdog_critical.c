@@ -2,16 +2,6 @@
 
 #include <stdint.h>
 
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <errno.h>
-#include <time.h>
-#include <unistd.h>
-#include <linux/futex.h>
-#include <sys/syscall.h>
-#endif
-
 #include "macro_utils/macro_utils.h"
 #include "c_logging/logger.h"
 
@@ -20,7 +10,9 @@
 #include "c_pal/interlocked.h"
 #include "c_pal/interlocked_hl.h"
 #include "c_pal/sync.h"
+#include "c_pal/thandle.h"
 #include "c_pal/threadapi.h"
+#include "c_pal/timer.h"
 
 #include "c_util/rc_string.h"
 #include "c_util/watchdog_critical.h"
@@ -33,9 +25,7 @@ typedef struct WATCHDOG_CRITICAL_TAG
     volatile_atomic int64_t deadline_us;
     volatile_atomic int32_t changed;
     volatile_atomic int32_t ready;
-#ifdef _WIN32
-    LARGE_INTEGER ticks_per_second;
-#endif
+    TIMER_HANDLE timer;
     THREAD_HANDLE worker;
     THANDLE(RC_STRING) message;
     WATCHDOG_CRITICAL_EXPIRED_CALLBACK callback;
@@ -44,31 +34,13 @@ typedef struct WATCHDOG_CRITICAL_TAG
 
 static int64_t internal_watchdog_critical_now_us(WATCHDOG_CRITICAL_HANDLE watchdog)
 {
-#ifdef _WIN32
-    LARGE_INTEGER now;
-    (void)QueryPerformanceCounter(&now);
-    return (int64_t)((double)now.QuadPart * 1000000.0 / (double)watchdog->ticks_per_second.QuadPart);
-#else
-    (void)watchdog;
-    struct timespec now;
-    return clock_gettime(CLOCK_MONOTONIC, &now) == 0
-        ? (int64_t)now.tv_sec * 1000000 + now.tv_nsec / 1000
-        : -1;
-#endif
+    double elapsed_ms = timer_get_elapsed_ms_no_log(watchdog->timer);
+    return elapsed_ms < 0 ? -1 : (int64_t)(elapsed_ms * 1000.0);
 }
 
 static void internal_watchdog_critical_wait(WATCHDOG_CRITICAL_HANDLE watchdog, uint32_t timeout_ms)
 {
-    // The PAL wait logs on errors (including an interrupted futex wait). This path must not log.
-#ifdef _WIN32
-    int32_t unchanged = 0;
-    if (!WaitOnAddress(&watchdog->changed, &unchanged, sizeof(unchanged), timeout_ms) && GetLastError() != ERROR_TIMEOUT)
-#else
-    struct timespec timeout = { timeout_ms / 1000, (timeout_ms % 1000) * 1000000L };
-    if (syscall(SYS_futex, &watchdog->changed, FUTEX_WAIT_PRIVATE, 0,
-        timeout_ms == UINT32_MAX ? NULL : &timeout, NULL, 0) < 0
-        && errno != EAGAIN && errno != EINTR && errno != ETIMEDOUT)
-#endif
+    if (wait_on_address_no_log(&watchdog->changed, 0, timeout_ms) == WAIT_ON_ADDRESS_ERROR)
     {
         // If the wait primitive fails, retry the state and deadline without busy-spinning.
         ThreadAPI_Sleep(1);
@@ -140,6 +112,13 @@ WATCHDOG_CRITICAL_HANDLE watchdog_critical_create(THANDLE(RC_STRING) message, WA
         {
             LogError("malloc(sizeof(WATCHDOG_CRITICAL)) failed");
         }
+        else if ((result->timer = timer_create_new()) == NULL)
+        {
+            /*Codes_SRS_WATCHDOG_CRITICAL_88_003: [ On failure, watchdog_critical_create shall release any resources it acquired and return NULL. ]*/
+            LogError("Could not create the critical watchdog's monotonic timer");
+            free(result);
+            result = NULL;
+        }
         else
         {
             /*Codes_SRS_WATCHDOG_CRITICAL_88_002: [ watchdog_critical_create shall retain the message, store the callback and context, and return a dormant watchdog with a started worker. ]*/
@@ -149,15 +128,13 @@ WATCHDOG_CRITICAL_HANDLE watchdog_critical_create(THANDLE(RC_STRING) message, WA
             (void)interlocked_exchange_64(&result->deadline_us, WATCHDOG_CRITICAL_DORMANT);
             (void)interlocked_exchange(&result->changed, 0);
             (void)interlocked_exchange(&result->ready, 0);
-#ifdef _WIN32
-            (void)QueryPerformanceFrequency(&result->ticks_per_second);
-#endif
 
             /*Codes_SRS_WATCHDOG_CRITICAL_88_007: [ The critical watchdog worker shall be dedicated to the watchdog and independent of ordinary watchdog callbacks. ]*/
             if (ThreadAPI_Create(&result->worker, internal_watchdog_critical_worker, result) != THREADAPI_OK)
             {
                 LogError("Could not start the critical watchdog worker");
                 THANDLE_ASSIGN(RC_STRING)(&result->message, NULL);
+                timer_destroy(result->timer);
                 free(result);
                 result = NULL;
             }
@@ -198,6 +175,7 @@ int watchdog_critical_arm(WATCHDOG_CRITICAL_HANDLE watchdog, uint32_t timeout_ms
     if (watchdog != NULL)
     {
         int64_t now_us = internal_watchdog_critical_now_us(watchdog);
+        /*Codes_SRS_WATCHDOG_CRITICAL_88_011: [ If the monotonic clock cannot be read, watchdog_critical_arm shall return a nonzero value without changing the pending deadline or logging. ]*/
         if (now_us >= 0)
         {
             /*Codes_SRS_WATCHDOG_CRITICAL_88_004: [ watchdog_critical_arm shall replace any pending deadline with a new one based on timeout_ms. ]*/
@@ -234,6 +212,7 @@ void watchdog_critical_destroy(WATCHDOG_CRITICAL_HANDLE watchdog)
         else
         {
             THANDLE_ASSIGN(RC_STRING)(&watchdog->message, NULL);
+            timer_destroy(watchdog->timer);
             free(watchdog);
         }
     }

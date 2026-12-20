@@ -20,6 +20,7 @@
 #include "c_pal/interlocked_hl.h"
 #include "c_pal/sync.h"
 #include "c_pal/threadapi.h"
+#include "c_pal/timer.h"
 #include "c_util/rc_string.h"
 #include "umock_c/umock_c_DISABLE_MOCKS.h"
 
