@@ -144,7 +144,7 @@ typedef struct THREAD_SAFE_PAGED_SPARSE_ARRAY_STRUCT_TYPE_NAME_TAG(T)         \
 #define THREAD_SAFE_PAGED_SPARSE_ARRAY_LL_DISPOSE_DEFINE(C, T)                                                                                                             \
 static void THREAD_SAFE_PAGED_SPARSE_ARRAY_LL_DISPOSE_NAME(C)(THREAD_SAFE_PAGED_SPARSE_ARRAY_TYPEDEF_NAME(T)* paged_sparse_array)                                          \
 {                                                                                                                                                                          \
-    /* Codes_SRS_THREAD_SAFE_PAGED_SPARSE_ARRAY_09_155: [ For each page record whose items are not NULL: ]*/                                                               \
+    /* Codes_SRS_THREAD_SAFE_PAGED_SPARSE_ARRAY_09_248: [ For each page record: ]*/                                                                                        \
     for (uint64_t page_index = 0; page_index < paged_sparse_array->page_count; page_index++)                                                                               \
     {                                                                                                                                                                      \
         T* items = (T*)paged_sparse_array->pages[page_index].items;                                                                                                        \
@@ -154,6 +154,7 @@ static void THREAD_SAFE_PAGED_SPARSE_ARRAY_LL_DISPOSE_NAME(C)(THREAD_SAFE_PAGED_
         }                                                                                                                                                                  \
         else                                                                                                                                                               \
         {                                                                                                                                                                  \
+            /* Codes_SRS_THREAD_SAFE_PAGED_SPARSE_ARRAY_09_155: [ If the items of the page record are not NULL: ]*/                                                        \
             if (paged_sparse_array->item_dispose_func == NULL)                                                                                                             \
             {                                                                                                                                                              \
                 /* do nothing, there is no item dispose function */                                                                                                        \
@@ -162,6 +163,7 @@ static void THREAD_SAFE_PAGED_SPARSE_ARRAY_LL_DISPOSE_NAME(C)(THREAD_SAFE_PAGED_
             {                                                                                                                                                              \
                 uint64_t first_index = page_index * paged_sparse_array->page_size;                                                                                         \
                 uint64_t end_index = THREAD_SAFE_PAGED_SPARSE_ARRAY_PAGE_END_INDEX(first_index, paged_sparse_array->page_size, paged_sparse_array->max_size);              \
+                /* Codes_SRS_THREAD_SAFE_PAGED_SPARSE_ARRAY_09_249: [ For each index of the page: ]*/                                                                      \
                 for (uint64_t index = first_index; index < end_index; index++)                                                                                             \
                 {                                                                                                                                                          \
                     if ((paged_sparse_array->states[index] & THREAD_SAFE_PAGED_SPARSE_ARRAY_STATE_ALLOCATED) == 0)                                                         \
@@ -170,15 +172,15 @@ static void THREAD_SAFE_PAGED_SPARSE_ARRAY_LL_DISPOSE_NAME(C)(THREAD_SAFE_PAGED_
                     }                                                                                                                                                      \
                     else                                                                                                                                                   \
                     {                                                                                                                                                      \
-                        /* Codes_SRS_THREAD_SAFE_PAGED_SPARSE_ARRAY_09_012: [ If the item_dispose_func passed to THREAD_SAFE_PAGED_SPARSE_ARRAY_CREATE(T) is not NULL, THREAD_SAFE_PAGED_SPARSE_ARRAY_DISPOSE(T) shall call item_dispose_func with a pointer to the item of each index of the page whose state is THREAD_SAFE_PAGED_SPARSE_ARRAY_STATE_ALLOCATED. ]*/ \
+                        /* Codes_SRS_THREAD_SAFE_PAGED_SPARSE_ARRAY_09_012: [ If the item_dispose_func passed to THREAD_SAFE_PAGED_SPARSE_ARRAY_CREATE(T) is not NULL and the state of the index is THREAD_SAFE_PAGED_SPARSE_ARRAY_STATE_ALLOCATED, THREAD_SAFE_PAGED_SPARSE_ARRAY_DISPOSE(T) shall call item_dispose_func with a pointer to the item of the index. ]*/ \
                         paged_sparse_array->item_dispose_func(&items[index - first_index]);                                                                                \
                     }                                                                                                                                                      \
                 }                                                                                                                                                          \
             }                                                                                                                                                              \
-            /* Codes_SRS_THREAD_SAFE_PAGED_SPARSE_ARRAY_09_156: [ THREAD_SAFE_PAGED_SPARSE_ARRAY_DISPOSE(T) shall call free with the items of the page. ]*/                \
+            /* Codes_SRS_THREAD_SAFE_PAGED_SPARSE_ARRAY_09_156: [ THREAD_SAFE_PAGED_SPARSE_ARRAY_DISPOSE(T) shall call free with the items of the page record. ]*/         \
             free((void*)items);                                                                                                                                            \
         }                                                                                                                                                                  \
-        /* Codes_SRS_THREAD_SAFE_PAGED_SPARSE_ARRAY_09_225: [ THREAD_SAFE_PAGED_SPARSE_ARRAY_DISPOSE(T) shall call srw_lock_ll_deinit with the lock of each page record. ]*/ \
+        /* Codes_SRS_THREAD_SAFE_PAGED_SPARSE_ARRAY_09_225: [ THREAD_SAFE_PAGED_SPARSE_ARRAY_DISPOSE(T) shall call srw_lock_ll_deinit with the lock of the page record. ]*/ \
         srw_lock_ll_deinit(&paged_sparse_array->pages[page_index].lock);                                                                                                   \
     }                                                                                                                                                                      \
     /* Codes_SRS_THREAD_SAFE_PAGED_SPARSE_ARRAY_09_217: [ THREAD_SAFE_PAGED_SPARSE_ARRAY_DISPOSE(T) shall call free with the states. ]*/                                   \
@@ -219,7 +221,7 @@ THREAD_SAFE_PAGED_SPARSE_ARRAY_LL(T) THREAD_SAFE_PAGED_SPARSE_ARRAY_LL_CREATE(C)
         else                                                                                                                                                               \
         {                                                                                                                                                                  \
             uint64_t page_count = (max_size / page_size) + (((max_size % page_size) == 0) ? 0 : 1);                                                                        \
-            /* Codes_SRS_THREAD_SAFE_PAGED_SPARSE_ARRAY_09_152: [ THREAD_SAFE_PAGED_SPARSE_ARRAY_CREATE(T) shall call THANDLE_MALLOC_FLEX to allocate the array with max_size / page_size page records, rounded up. ]*/ \
+            /* Codes_SRS_THREAD_SAFE_PAGED_SPARSE_ARRAY_09_152: [ THREAD_SAFE_PAGED_SPARSE_ARRAY_CREATE(T) shall call THANDLE_MALLOC_FLEX with THREAD_SAFE_PAGED_SPARSE_ARRAY_DISPOSE(T) as the dispose function to allocate the array with max_size divided by page_size page records, rounded up. ]*/ \
             result = THANDLE_MALLOC_FLEX(THREAD_SAFE_PAGED_SPARSE_ARRAY_TYPEDEF_NAME(C))(THREAD_SAFE_PAGED_SPARSE_ARRAY_LL_DISPOSE_NAME(C), page_count, sizeof(THREAD_SAFE_PAGED_SPARSE_ARRAY_PAGE)); \
             if (result == NULL)                                                                                                                                            \
             {                                                                                                                                                              \
@@ -231,12 +233,13 @@ THREAD_SAFE_PAGED_SPARSE_ARRAY_LL(T) THREAD_SAFE_PAGED_SPARSE_ARRAY_LL_CREATE(C)
             else                                                                                                                                                           \
             {                                                                                                                                                              \
                 uint64_t page_index;                                                                                                                                       \
+                /* Codes_SRS_THREAD_SAFE_PAGED_SPARSE_ARRAY_09_247: [ For each page record: ]*/                                                                            \
                 for (page_index = 0; page_index < page_count; page_index++)                                                                                                \
                 {                                                                                                                                                          \
-                    /* Codes_SRS_THREAD_SAFE_PAGED_SPARSE_ARRAY_09_153: [ THREAD_SAFE_PAGED_SPARSE_ARRAY_CREATE(T) shall set the items of each page record to NULL and its allocated_count to 0. ]*/ \
+                    /* Codes_SRS_THREAD_SAFE_PAGED_SPARSE_ARRAY_09_153: [ THREAD_SAFE_PAGED_SPARSE_ARRAY_CREATE(T) shall set the items of the page record to NULL and its allocated_count to 0. ]*/ \
                     result->pages[page_index].items = NULL;                                                                                                                \
                     result->pages[page_index].allocated_count = 0;                                                                                                         \
-                    /* Codes_SRS_THREAD_SAFE_PAGED_SPARSE_ARRAY_09_224: [ THREAD_SAFE_PAGED_SPARSE_ARRAY_CREATE(T) shall call srw_lock_ll_init to initialize the lock of each page record. ]*/ \
+                    /* Codes_SRS_THREAD_SAFE_PAGED_SPARSE_ARRAY_09_224: [ THREAD_SAFE_PAGED_SPARSE_ARRAY_CREATE(T) shall call srw_lock_ll_init with the lock of the page record. ]*/ \
                     int lock_init_result = srw_lock_ll_init(&result->pages[page_index].lock);                                                                              \
                     if (lock_init_result != 0)                                                                                                                             \
                     {                                                                                                                                                      \
@@ -316,7 +319,7 @@ THREAD_SAFE_PAGED_SPARSE_ARRAY_ALLOCATE_RESULT THREAD_SAFE_PAGED_SPARSE_ARRAY_LL
                 THREAD_SAFE_PAGED_SPARSE_ARRAY_PAGE* page = &array->pages[page_index];                                                                                     \
                 /* Codes_SRS_THREAD_SAFE_PAGED_SPARSE_ARRAY_09_226: [ THREAD_SAFE_PAGED_SPARSE_ARRAY_ALLOCATE(T) shall call srw_lock_ll_acquire_shared with the lock of the page of index. ]*/ \
                 srw_lock_ll_acquire_shared(&page->lock);                                                                                                                   \
-                /* Codes_SRS_THREAD_SAFE_PAGED_SPARSE_ARRAY_09_227: [ THREAD_SAFE_PAGED_SPARSE_ARRAY_ALLOCATE(T) shall call interlocked_compare_exchange_pointer to read the items of the page. ]*/ \
+                /* Codes_SRS_THREAD_SAFE_PAGED_SPARSE_ARRAY_09_227: [ THREAD_SAFE_PAGED_SPARSE_ARRAY_ALLOCATE(T) shall call interlocked_compare_exchange_pointer with the items of the page, NULL as the exchange value and NULL as the comparand, to read the items. ]*/ \
                 T* items = (T*)interlocked_compare_exchange_pointer(&page->items, NULL, NULL);                                                                             \
                 if (items != NULL)                                                                                                                                         \
                 {                                                                                                                                                          \
@@ -409,7 +412,7 @@ void THREAD_SAFE_PAGED_SPARSE_ARRAY_LL_RELEASE(C)(THREAD_SAFE_PAGED_SPARSE_ARRAY
             uint64_t page_index = index / array->page_size;                                                                                                                \
             THREAD_SAFE_PAGED_SPARSE_ARRAY_PAGE* page = &array->pages[page_index];                                                                                         \
             volatile_atomic int32_t* element_state = &array->states[index];                                                                                                \
-            /* Codes_SRS_THREAD_SAFE_PAGED_SPARSE_ARRAY_09_206: [ THREAD_SAFE_PAGED_SPARSE_ARRAY_RELEASE(T) shall call interlocked_compare_exchange_pointer to read the items of the page of index. ]*/ \
+            /* Codes_SRS_THREAD_SAFE_PAGED_SPARSE_ARRAY_09_206: [ THREAD_SAFE_PAGED_SPARSE_ARRAY_RELEASE(T) shall call interlocked_compare_exchange_pointer with the items of the page of index, NULL as the exchange value and NULL as the comparand, to read the items. ]*/ \
             T* items = (T*)interlocked_compare_exchange_pointer(&page->items, NULL, NULL);                                                                                 \
             if (items == NULL)                                                                                                                                             \
             {                                                                                                                                                              \
@@ -468,6 +471,7 @@ void THREAD_SAFE_PAGED_SPARSE_ARRAY_LL_RELEASE(C)(THREAD_SAFE_PAGED_SPARSE_ARRAY
                         {                                                                                                                                                  \
                             /* do nothing, a copy call finished */                                                                                                         \
                         }                                                                                                                                                  \
+                        /* Codes_SRS_THREAD_SAFE_PAGED_SPARSE_ARRAY_09_250: [ THREAD_SAFE_PAGED_SPARSE_ARRAY_RELEASE(T) shall call interlocked_add with the state of index and 0 to read the state. ]*/ \
                         state = interlocked_add(element_state, 0);                                                                                                         \
                     }                                                                                                                                                      \
                     T* page_item = &items[index % array->page_size];                                                                                                       \
@@ -493,7 +497,7 @@ void THREAD_SAFE_PAGED_SPARSE_ARRAY_LL_RELEASE(C)(THREAD_SAFE_PAGED_SPARSE_ARRAY
                         /* Codes_SRS_THREAD_SAFE_PAGED_SPARSE_ARRAY_09_233: [ THREAD_SAFE_PAGED_SPARSE_ARRAY_RELEASE(T) shall call srw_lock_ll_acquire_exclusive with the lock of the page. ]*/ \
                         srw_lock_ll_acquire_exclusive(&page->lock);                                                                                                        \
                         void* page_items = NULL;                                                                                                                           \
-                        /* Codes_SRS_THREAD_SAFE_PAGED_SPARSE_ARRAY_09_234: [ THREAD_SAFE_PAGED_SPARSE_ARRAY_RELEASE(T) shall call interlocked_add to read the allocated_count of the page. ]*/ \
+                        /* Codes_SRS_THREAD_SAFE_PAGED_SPARSE_ARRAY_09_234: [ THREAD_SAFE_PAGED_SPARSE_ARRAY_RELEASE(T) shall call interlocked_add with the allocated_count of the page and 0 to read the allocated_count. ]*/ \
                         if (interlocked_add(&page->allocated_count, 0) != 0)                                                                                               \
                         {                                                                                                                                                  \
                             /* do nothing, an ALLOCATE allocated an element of the page meanwhile */                                                                       \
@@ -582,7 +586,6 @@ THREAD_SAFE_PAGED_SPARSE_ARRAY_GET_RESULT THREAD_SAFE_PAGED_SPARSE_ARRAY_LL_ACQU
             }                                                                                                                                                              \
             else                                                                                                                                                           \
             {                                                                                                                                                              \
-                /* Codes_SRS_THREAD_SAFE_PAGED_SPARSE_ARRAY_09_222: [ THREAD_SAFE_PAGED_SPARSE_ARRAY_ACQUIRE_ITEM(T) shall read the items of the page of index. ]*/        \
                 T* items = (T*)array->pages[index / array->page_size].items;                                                                                               \
                 T* page_item = &items[index % array->page_size];                                                                                                           \
                 if (array->item_copy_func != NULL)                                                                                                                         \
